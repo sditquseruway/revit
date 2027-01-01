@@ -24,6 +24,7 @@
     .overflow-x-auto {
       -webkit-overflow-scrolling: touch;
     }
+
     /* Gaya dokumen cetak resmi ukuran A4 (Times New Roman) */
     .spj-page {
       box-sizing: border-box;
@@ -45,6 +46,19 @@
     .spj-page:last-child {
       page-break-after: auto;
       break-after: auto;
+    }
+    .spj-page.landscape {
+      width: 297mm;
+      min-height: 210mm;
+      padding: 10mm 12mm;
+    }
+    .spj-page.paper-f4 {
+      width: 215mm;
+      min-height: 330mm;
+    }
+    .spj-page.paper-f4.landscape {
+      width: 330mm;
+      min-height: 215mm;
     }
     .spj-page h1 {
       font-size: 13.5pt;
@@ -69,7 +83,7 @@
     .spj-page table.spj-table td {
       border: 1px solid #000000;
       padding: 4px 6px;
-      vertical-align: top;
+      vertical-align: middle;
     }
     .spj-page table.spj-table th {
       background-color: #f1f5f9;
@@ -199,6 +213,18 @@
         -webkit-print-color-adjust: exact;
         print-color-adjust: exact;
       }
+      .spj-page.landscape {
+        width: 297mm !important;
+        min-height: 210mm !important;
+      }
+      .spj-page.paper-f4 {
+        width: 215mm !important;
+        min-height: 330mm !important;
+      }
+      .spj-page.paper-f4.landscape {
+        width: 330mm !important;
+        min-height: 215mm !important;
+      }
       .spj-page:last-child {
         page-break-after: auto !important;
         break-after: auto !important;
@@ -279,6 +305,14 @@
           </button>
         </div>
         <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <div class="inline-flex rounded-lg bg-teal-950/60 p-0.5 border border-teal-700" title="Pilih Ukuran Kertas">
+            <button id="btn-paper-a4" onclick="setPreviewPaperSize('A4')" class="px-2 py-1 rounded text-[11px] font-semibold bg-white text-teal-950 transition">A4</button>
+            <button id="btn-paper-f4" onclick="setPreviewPaperSize('F4')" class="px-2 py-1 rounded text-[11px] font-semibold text-teal-100 hover:bg-teal-800 transition">F4</button>
+          </div>
+          <div class="inline-flex rounded-lg bg-teal-950/60 p-0.5 border border-teal-700" title="Pilih Orientasi Kertas">
+            <button id="btn-orient-portrait" onclick="setPreviewOrientation('portrait')" class="px-2 py-1 rounded text-[11px] font-semibold bg-white text-teal-950 transition">Portrait</button>
+            <button id="btn-orient-landscape" onclick="setPreviewOrientation('landscape')" class="px-2 py-1 rounded text-[11px] font-semibold text-teal-100 hover:bg-teal-800 transition">Landscape</button>
+          </div>
           <button onclick="printCurrentPreview()" class="flex-1 sm:flex-initial justify-center inline-flex items-center gap-1 bg-teal-700 hover:bg-teal-600 text-white font-semibold text-xs px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg border border-teal-600 transition">
             Cetak
           </button>
@@ -407,6 +441,8 @@
       filterBulan: "ALL",
       filterToko: "ALL",
       selectedPacketKeys: new Set(),
+      previewOrientation: "portrait", // portrait | landscape
+      previewPaperSize: "A4", // A4 | F4
       previewContext: null,
       previewSheets: {
         kwitansi: true,
@@ -648,7 +684,7 @@
           jumlah,
           masukBku,
           pengeluaranBku,
-          bulan: String(raw.bulan || "").trim(),
+          bulan: parseTanggalInfo(raw.tanggal).monthName || String(raw.bulan || "").trim(),
           isBkuRow: String(raw.bkuFlag || "").trim().toUpperCase() === "BKU",
           isTax,
           ket: String(raw.ket || "").trim()
@@ -705,7 +741,7 @@
           masuk,
           keluar,
           saldo: Number(mapped.saldo) || 0,
-          bulan: mapped.bulan || parseTanggalInfo(mapped.tanggal || vals[1] || "").monthName || ""
+          bulan: parseTanggalInfo(mapped.tanggal || vals[1] || "").monthName || mapped.bulan || ""
         });
       }
 
@@ -848,7 +884,7 @@
             key,
             bku: tx.bku,
             tanggal: tx.tanggal,
-            bulan: tx.bulan || parseTanggalInfo(tx.tanggal).monthName,
+            bulan: parseTanggalInfo(tx.tanggal).monthName || tx.bulan,
             akun: tx.akun,
             headerTitle: "",
             namaToko: "",
@@ -997,27 +1033,30 @@
     function generatePacketPagesHtml(pkt, sheets) {
       const p = state.db.profile;
       const tglPanjang = formatTanggalPanjang(pkt.tanggal);
-      const isToko = /belanja\s*toko/i.test(pkt.akun);
+      const isToko = /belanja\s*toko|spk/i.test(pkt.akun);
       const isHonor = /honor/i.test(pkt.akun);
       const isTukang = /tukang/i.test(pkt.akun);
       const isRapat = /rapat/i.test(pkt.akun);
       const titleDesc = pkt.headerTitle || pkt.items.map((i) => i.uraian).slice(0, 2).join(", ");
       const pages = [];
 
-      // 1. KWITANSI P2SP REVITALISASI
+      // 1. KWITANSI (Untuk Semua Akun: Belanja Toko, SPK, Honor, Tukang, Rapat, dll.)
       if (sheets.kwitansi) {
+        const nilaiDpp = pkt.totalDana;
+        const nilaiPajak = pkt.taxInTotal || pkt.taxOutTotal || 0;
+        const nilaiBersih = nilaiDpp - nilaiPajak;
         pages.push(`
           <section class="spj-page">
             <div class="kwitansi-box">
-              <table style="width:100%; border-collapse:collapse; font-size:9.8pt; margin-bottom:8px; border-bottom:1.5px solid #000;">
+              <table style="width:100%; border-collapse:collapse; font-size:9.8pt; margin-bottom:10px; border-bottom:1.5px solid #000;">
                 <tr>
-                  <td style="border:none; padding:0 0 5px 0;">
+                  <td style="border:none; padding:0 0 6px 0;">
                     <strong>P2SP ${escapeHtml((p.namaSekolah || "").toUpperCase())}</strong><br>
                     Nomor Bukti: <strong>${escapeHtml(pkt.bku || "..............")}</strong>
                   </td>
-                  <td style="border:none; padding:0 0 5px 0; text-align:right;">
-                    <strong>Program:</strong> Revitalisasi P2SP<br>
-                    Kategori: ${escapeHtml(pkt.akun)}
+                  <td style="border:none; padding:0 0 6px 0; text-align:right; vertical-align:top;">
+                    <strong>Revitalisasi P2SP 2026</strong><br>
+                    Akun: ${escapeHtml(pkt.akun)}
                   </td>
                 </tr>
               </table>
@@ -1025,21 +1064,38 @@
               <h2 style="margin-top:6px;">KWITANSI / BUKTI PEMBAYARAN</h2>
 
               <table class="meta-table">
-                <tr><td style="width:28%;">Sudah Terima Dari</td><td style="width:3%;">:</td><td>Bendahara P2SP ${escapeHtml(p.namaSekolah)}</td></tr>
-                <tr><td>Uang Sebanyak</td><td>:</td><td style="font-style:italic; font-weight:bold; background:#f8fafc; padding:3px 6px;"># ${escapeHtml(terbilang(pkt.totalDana))} #</td></tr>
-                <tr><td>Untuk Pembayaran</td><td>:</td><td>${escapeHtml(titleDesc)}</td></tr>
-                ${pkt.namaToko ? `<tr><td>Penyedia / Penerima</td><td>:</td><td>${escapeHtml(pkt.namaToko)}${pkt.alamatToko ? " — " + escapeHtml(pkt.alamatToko) : ""}${pkt.noHp ? " (HP: " + escapeHtml(pkt.noHp) + ")" : ""}</td></tr>` : ""}
+                <tr>
+                  <td style="width:28%;">Sudah Terima Dari</td>
+                  <td style="width:3%;">:</td>
+                  <td>Bendahara P2SP ${escapeHtml(p.namaSekolah)}</td>
+                </tr>
+                <tr>
+                  <td>Uang Sebanyak</td>
+                  <td>:</td>
+                  <td style="font-style:italic; font-weight:bold; background:#f8fafc; padding:4px 6px;"># ${escapeHtml(terbilang(nilaiDpp))} #</td>
+                </tr>
+                <tr>
+                  <td>Untuk Pembayaran</td>
+                  <td>:</td>
+                  <td>${escapeHtml(titleDesc)}</td>
+                </tr>
+                ${pkt.namaToko ? `
+                <tr>
+                  <td>Penyedia / Toko</td>
+                  <td>:</td>
+                  <td>${escapeHtml(pkt.namaToko)}${pkt.alamatToko ? " — " + escapeHtml(pkt.alamatToko) : ""}</td>
+                </tr>` : ""}
               </table>
 
-              ${pkt.items.length > 1 ? `
-                <table class="spj-table">
+              ${pkt.items.length > 0 ? `
+                <table class="spj-table" style="margin-top:10px;">
                   <thead>
                     <tr>
                       <th style="width:6%;">No</th>
-                      <th>Uraian / Nama Barang / Jasa</th>
+                      <th>Uraian / Nama Barang / Pekerjaan</th>
                       <th style="width:14%;">Vol</th>
-                      <th style="width:19%;">Harga Satuan</th>
-                      <th style="width:21%;">Jumlah</th>
+                      <th style="width:20%;">Harga Satuan</th>
+                      <th style="width:22%;">Jumlah</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1048,73 +1104,52 @@
                         <td style="text-align:center;">${idx + 1}</td>
                         <td>${escapeHtml(it.uraian)}</td>
                         <td style="text-align:center;">${it.volume} ${escapeHtml(it.satuan)}</td>
-                        <td style="text-align:right;">${formatRupiah(it.hargaSatuan)}</td>
+                        <td style="text-align:right;">${formatRupiah(it.hargaSatuan || it.jumlah || it.pengeluaranBku)}</td>
                         <td style="text-align:right;">${formatRupiah(it.jumlah || it.pengeluaranBku)}</td>
                       </tr>
                     `).join("")}
                     <tr style="font-weight:bold; background:#f8fafc;">
                       <td colspan="4" style="text-align:right;">TOTAL</td>
-                      <td style="text-align:right;">${formatRupiah(pkt.totalDana)}</td>
+                      <td style="text-align:right;">${formatRupiah(nilaiDpp)}</td>
                     </tr>
                   </tbody>
                 </table>
               ` : ""}
 
-              ${pkt.taxes.length > 0 ? `
-                <div style="margin-top:8px; padding:7px 9px; background:#f8fafc; border:1px solid #cbd5e1; font-size:9pt;">
-                  <strong>Rincian Pemotongan &amp; Penyerahan Pajak (BKU):</strong>
-                  <table style="width:100%; border-collapse:collapse; margin-top:4px; font-size:8.8pt;">
-                    <tr>
-                      <td style="border:none; padding:1px 0; width:46%;">Nilai DPP / Bruto</td>
-                      <td style="border:none; padding:1px 4px; width:4%;">:</td>
-                      <td style="border:none; padding:1px 0; text-align:right; font-weight:bold;">${formatRupiah(pkt.totalDana)}</td>
-                    </tr>
-                    <tr>
-                      <td style="border:none; padding:1px 0;">Potongan Pajak (${pkt.taxes.filter((t) => t.masukBku > 0).map((t) => /pasal\s*4/i.test(t.uraian) ? "PPh Pasal 4(2)" : (/pasal\s*21/i.test(t.uraian) ? "PPh 21" : "Pajak")).filter((v, i, a) => a.indexOf(v) === i).join(", ") || "PPh"})</td>
-                      <td style="border:none; padding:1px 4px;">:</td>
-                      <td style="border:none; padding:1px 0; text-align:right; font-weight:bold; color:#b91c1c;">- ${formatRupiah(pkt.taxInTotal || pkt.taxOutTotal)}</td>
-                    </tr>
-                    <tr style="border-top:1px solid #cbd5e1;">
-                      <td style="border:none; padding:3px 0 1px 0; font-weight:bold;">Jumlah Bersih Diserahkan</td>
-                      <td style="border:none; padding:3px 4px 1px 4px;">:</td>
-                      <td style="border:none; padding:3px 0 1px 0; text-align:right; font-weight:bold; color:#0f766e;">${formatRupiah(pkt.totalDana - (pkt.taxInTotal || pkt.taxOutTotal))}</td>
-                    </tr>
-                  </table>
+              ${nilaiPajak > 0 ? `
+                <div style="margin-top:8px; padding:6px 10px; border:1px solid #94a3b8; background:#f8fafc; font-size:9.2pt;">
+                  <strong>Rincian Pajak:</strong>
+                  Nilai DPP / Bruto: <strong>${formatRupiah(nilaiDpp)}</strong> &bull;
+                  Potongan Pajak: <strong>${formatRupiah(nilaiPajak)}</strong> &bull;
+                  Jumlah Bersih Diserahkan: <strong>${formatRupiah(nilaiBersih)}</strong>
                 </div>
               ` : ""}
 
               <table style="width:100%; border-collapse:collapse; margin-top:16px;">
                 <tr>
-                  <td style="border:none; vertical-align:bottom; width:52%;">
+                  <td style="border:none; vertical-align:bottom; width:50%;">
                     <div style="font-size:9pt; margin-bottom:4px;">Jumlah Nominal:</div>
-                    <div class="kwitansi-nominal">${formatRupiah(pkt.totalDana)}</div>
+                    <div class="kwitansi-nominal">${formatRupiah(nilaiDpp)}</div>
                   </td>
-                  <td style="border:none; text-align:center; vertical-align:top; width:48%;">
+                  <td style="border:none; text-align:center; vertical-align:top; width:50%;">
                     <div>${escapeHtml(p.kecamatan || "Seruway")}, ${escapeHtml(tglPanjang)}</div>
                     <div>Yang Menerima,</div>
                     <div class="sig-space"></div>
-                    <div style="font-weight:bold; text-decoration:underline;">${escapeHtml(pkt.pemilikToko || (isHonor ? "Terlampir (Tim P2SP)" : (pkt.namaToko || "...................................")))}</div>
-                    <div style="font-size:9pt;">${escapeHtml(isTukang ? "Mandor / Kepala Tukang" : (isRapat ? "Panitia Rapat" : (pkt.namaToko || "Penerima")))}</div>
+                    <div style="font-weight:bold; text-decoration:underline;">${escapeHtml(pkt.pemilikToko || pkt.namaToko || "...................................")}</div>
                   </td>
                 </tr>
               </table>
 
               <table class="sig-table" style="border-top:1px dashed #94a3b8; margin-top:16px;">
                 <tr>
-                  <td style="width:33%; padding-top:10px;">
+                  <td style="width:50%; padding-top:10px;">
                     <div>Mengetahui / Menyetujui,</div>
                     <div>Penanggung Jawab P2SP</div>
                     <div class="sig-space"></div>
                     <div style="font-weight:bold; text-decoration:underline;">${escapeHtml(p.kepalaSekolah)}</div>
                   </td>
-                  <td style="width:34%; padding-top:10px;">
-                    <div>Diperiksa oleh,</div>
-                    <div>Ketua P2SP</div>
-                    <div class="sig-space"></div>
-                    <div style="font-weight:bold; text-decoration:underline;">${escapeHtml(p.ketuaP2sp)}</div>
-                  </td>
-                  <td style="width:33%; padding-top:10px;">
-                    <div>Lunas Dibayar,</div>
+                  <td style="width:50%; padding-top:10px;">
+                    <div>Lunas Dibayar, ${escapeHtml(tglPanjang)}</div>
                     <div>Bendahara P2SP</div>
                     <div class="sig-space"></div>
                     <div style="font-weight:bold; text-decoration:underline;">${escapeHtml(p.bendahara)}</div>
@@ -1126,7 +1161,7 @@
         `);
       }
 
-      // 2. SURAT PESANAN BARANG (Khusus Belanja Toko)
+      // 2. SURAT PESANAN BARANG (Khusus Belanja Toko & SPK)
       if (sheets.pesanan && isToko) {
         pages.push(`
           <section class="spj-page">
@@ -1838,7 +1873,7 @@
         .filter((b) => b.masuk > 0 && !/tarik|penarikan|tunai/i.test(b.uraian))
         .map((b) => ({
           tanggal: b.tanggal,
-          bulan: b.bulan || parseTanggalInfo(b.tanggal).monthName,
+          bulan: parseTanggalInfo(b.tanggal).monthName || b.bulan,
           bukti: b.bukti || "BANK",
           uraian: b.uraian,
           masuk: Number(b.masuk) || 0,
@@ -1851,7 +1886,7 @@
         .filter((t) => t.isBkuRow || t.isTax || t.masukBku > 0 || t.pengeluaranBku > 0)
         .map((t) => ({
           tanggal: t.tanggal,
-          bulan: t.bulan || parseTanggalInfo(t.tanggal).monthName,
+          bulan: parseTanggalInfo(t.tanggal).monthName || t.bulan,
           bukti: t.bku,
           uraian: formatUraianWithToko(t.uraian, t.namaToko),
           masuk: Number(t.masukBku) || 0,
@@ -1902,7 +1937,7 @@
         .filter((b) => b.keluar > 0)
         .map((b) => ({
           tanggal: b.tanggal,
-          bulan: b.bulan || parseTanggalInfo(b.tanggal).monthName,
+          bulan: parseTanggalInfo(b.tanggal).monthName || b.bulan,
           bukti: b.bukti || "TARIK",
           uraian: /tarik|tunai/i.test(b.uraian) ? b.uraian : `Tarik Tunai: ${b.uraian}`,
           masuk: Number(b.keluar) || 0,
@@ -1913,14 +1948,16 @@
         .filter((t) => !t.isTax && (t.isBkuRow || t.pengeluaranBku > 0))
         .map((t) => ({
           tanggal: t.tanggal,
-          bulan: t.bulan || parseTanggalInfo(t.tanggal).monthName,
+          bulan: parseTanggalInfo(t.tanggal).monthName || t.bulan,
           bukti: t.bku,
           uraian: formatUraianWithToko(t.uraian, t.namaToko),
-          masuk: Number(t.masukBku) || 0,
+          masuk: 0,
           keluar: Number(t.pengeluaranBku) || 0
         }));
 
-      const allCombined = [...bankWithdrawRows, ...txCashOutRows].sort((a, b) => getChronologicalSortKey(a.tanggal) - getChronologicalSortKey(b.tanggal));
+      const allCombined = [...bankWithdrawRows, ...txCashOutRows].sort(
+        (a, b) => getChronologicalSortKey(a.tanggal) - getChronologicalSortKey(b.tanggal)
+      );
 
       if (bulanFilter === "ALL") {
         let saldo = 0;
@@ -2508,29 +2545,83 @@
               <div style="margin-top:10px; padding-top:8px; border-top:1px dashed ${isMinus ? "#fca5a5" : "#5eead4"}; font-size:10pt; font-weight:bold; color:${isMinus ? "#991b1b" : "#115e59"};">
                 Status: ${isMinus
                   ? `Hutang Dengan Toko / Tukang Menunggu Pencairan Sesuai RPD (${formatRupiah(Math.abs(rpd.sisaDana))})`
-                  : `Sisa Dana Tersedia untuk Penarikan / Kegiatan Selanjutnya (${formatRupiah(rpd.sisaDana)})`}
+                  : `Sisa Dana Tersedia (${formatRupiah(rpd.sisaDana)})`}
               </div>
             </div>
-
-            <table style="width:100%; border-collapse:collapse; margin-top:26px; text-align:center; font-size:10pt;">
-              <tr>
-                <td style="width:33%;">Mengetahui,<br>Kepala Sekolah</td>
-                <td style="width:34%;">&nbsp;<br>Ketua P2SP</td>
-                <td style="width:33%;">${escapeHtml(p.kecamatan || "Seruway")}, ${escapeHtml(formatTanggalPanjang(rpd.tanggal))}<br>Bendahara P2SP</td>
-              </tr>
-              <tr><td colspan="3" style="height:56px;"></td></tr>
-              <tr>
-                <td style="font-weight:bold; text-decoration:underline;">${escapeHtml(p.kepalaSekolah)}</td>
-                <td style="font-weight:bold; text-decoration:underline;">${escapeHtml(p.ketuaP2sp)}</td>
-                <td style="font-weight:bold; text-decoration:underline;">${escapeHtml(p.bendahara)}</td>
-              </tr>
-            </table>
           </div>
         </div>
       `;
     }
 
+    function applyPreviewOrientation() {
+      const isLand = state.previewOrientation === "landscape";
+      const isF4 = state.previewPaperSize === "F4";
+      const sizeCss = isF4
+        ? (isLand ? "330mm 215mm" : "215mm 330mm")
+        : `A4 ${isLand ? "landscape" : "portrait"}`;
+      const dynStyle = document.getElementById("dynamic-page-style");
+      if (dynStyle) dynStyle.textContent = `@page { size: ${sizeCss}; margin: 0; }`;
+      document.querySelectorAll("#preview-pages-container section.spj-page, #print-area section.spj-page").forEach((el) => {
+        el.classList.toggle("landscape", isLand);
+        el.classList.toggle("paper-f4", isF4);
+      });
+      const bP = document.getElementById("btn-orient-portrait");
+      const bL = document.getElementById("btn-orient-landscape");
+      if (bP && bL) {
+        bP.className = isLand ? "px-2 py-1 rounded text-[11px] font-semibold text-teal-100 hover:bg-teal-800 transition" : "px-2 py-1 rounded text-[11px] font-semibold bg-white text-teal-950 transition";
+        bL.className = isLand ? "px-2 py-1 rounded text-[11px] font-semibold bg-white text-teal-950 transition" : "px-2 py-1 rounded text-[11px] font-semibold text-teal-100 hover:bg-teal-800 transition";
+      }
+      const bA4 = document.getElementById("btn-paper-a4");
+      const bF4 = document.getElementById("btn-paper-f4");
+      if (bA4 && bF4) {
+        bA4.className = isF4 ? "px-2 py-1 rounded text-[11px] font-semibold text-teal-100 hover:bg-teal-800 transition" : "px-2 py-1 rounded text-[11px] font-semibold bg-white text-teal-950 transition";
+        bF4.className = isF4 ? "px-2 py-1 rounded text-[11px] font-semibold bg-white text-teal-950 transition" : "px-2 py-1 rounded text-[11px] font-semibold text-teal-100 hover:bg-teal-800 transition";
+      }
+    }
+
+    function setPreviewOrientation(orient) {
+      state.previewOrientation = orient === "landscape" ? "landscape" : "portrait";
+      applyPreviewOrientation();
+    }
+
+    function setPreviewPaperSize(size) {
+      state.previewPaperSize = size === "F4" ? "F4" : "A4";
+      applyPreviewOrientation();
+    }
+
+    /**
+     * Menghasilkan nama file unduhan otomatis sesuai jenis laporan & bulan
+     * Contoh: "Revitalisasi BKU bulan Juni 2026.pdf" atau "Revitalisasi BKU bulan Juni_Juli_Agustus_September 2026.pdf"
+     */
+    function getExportFilename(ext) {
+      const clean = (s) => String(s || "").replace(/[\\/:*?"<>|]+/g, "_").trim();
+      if (state.previewContext && state.previewContext.packets && state.previewContext.packets.length > 0) {
+        const pkts = state.previewContext.packets;
+        if (pkts.length === 1) {
+          const p = pkts[0];
+          const b = p.bulan || parseTanggalInfo(p.tanggal).monthName || "";
+          return clean(`Revitalisasi SPJ ${p.bku || "Bukti"}${b ? " bulan " + b : ""} 2026`) + `.${ext}`;
+        }
+        const months = [...new Set(pkts.map((p) => p.bulan || parseTanggalInfo(p.tanggal).monthName).filter(Boolean))];
+        const mText = months.length > 0 ? months.join("_") : "Semua";
+        return clean(`Revitalisasi SPJ (${pkts.length} Bukti) bulan ${mText} 2026`) + `.${ext}`;
+      }
+
+      const subMap = { bku: "BKU", bank: "Buku Bank", bkt: "BPKT", bpp: "BPP", rpd: "RPD" };
+      const label = subMap[state.laporanSubTab] || state.laporanSubTab.toUpperCase();
+      if (state.laporanSubTab === "rpd") {
+        return clean(`Revitalisasi RPD Penarikan ${state.selectedRpdIndex + 1} 2026`) + `.${ext}`;
+      }
+      if (state.laporanBulan === "ALL") {
+        const allMonths = getAllMonthsInOrder();
+        const mText = allMonths.length > 0 ? allMonths.join("_") : "Semua";
+        return clean(`Revitalisasi ${label} bulan ${mText} 2026`) + `.${ext}`;
+      }
+      return clean(`Revitalisasi ${label} bulan ${state.laporanBulan} 2026`) + `.${ext}`;
+    }
+
     function printLaporanBulanan() {
+      state.previewContext = null;
       const el = document.getElementById("laporan-active-container");
       if (!el) return;
       let html = "";
@@ -2548,6 +2639,7 @@
       document.getElementById("preview-sheet-toggles").innerHTML = "";
       document.getElementById("preview-pages-container").innerHTML = html;
       document.getElementById("print-area").innerHTML = html;
+      applyPreviewOrientation();
       document.getElementById("preview-modal").classList.remove("hidden");
     }
 
@@ -2556,6 +2648,7 @@
       const html = state.previewContext.packets.map((p) => generatePacketPagesHtml(p, state.previewSheets)).join("");
       document.getElementById("preview-pages-container").innerHTML = html || `<div class="p-8 bg-white rounded-xl text-center">Centang minimal satu lembar dokumen.</div>`;
       document.getElementById("print-area").innerHTML = html;
+      applyPreviewOrientation();
     }
 
     function printCurrentPreview() {
@@ -2564,8 +2657,8 @@
 
     async function downloadCurrentPreviewPDF() {
       const container = document.getElementById("preview-pages-container");
-      const pages = Array.from(container.querySelectorAll("section.spj-page"));
-      if (pages.length === 0) return;
+      const sourcePages = Array.from(container.querySelectorAll("section.spj-page"));
+      if (sourcePages.length === 0) return;
 
       const jsPDFCtor = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
       if (typeof window.html2canvas !== "function" || typeof jsPDFCtor !== "function") {
@@ -2574,38 +2667,366 @@
       }
 
       const btn = document.getElementById("btn-download-pdf");
+      const span = btn.querySelector("span");
       btn.disabled = true;
-      btn.querySelector("span").textContent = "Membuat PDF...";
+      span.textContent = "Membuat PDF...";
+
+      const isLand = state.previewOrientation === "landscape";
+      const isF4 = state.previewPaperSize === "F4";
+      const baseW = isF4 ? 215 : 210;
+      const baseH = isF4 ? 330 : 297;
+      const pageW = isLand ? baseH : baseW;
+      const pageH = isLand ? baseW : baseH;
+      const pdfFormat = isF4 ? [pageW, pageH] : "a4";
+      // Margin simetris khusus halaman lanjutan agar tidak mepet atas/bawah
+      const contMarginTopMm = 14;
+      const contMarginBottomMm = 14;
+
+      const host = document.createElement("div");
+      host.style.cssText = "position:fixed; left:-12000px; top:0; z-index:-1; background:#ffffff; pointer-events:none;";
+      document.body.appendChild(host);
+
       try {
-        const pdf = new jsPDFCtor({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
-        for (let i = 0; i < pages.length; i++) {
-          const canvas = await window.html2canvas(pages[i], { scale: 2, useCORS: true, backgroundColor: "#ffffff" });
-          if (i > 0) pdf.addPage("a4", "portrait");
-          const h = Math.min((canvas.height * 210) / canvas.width, 297);
-          pdf.addImage(canvas.toDataURL("image/png"), "PNG", 0, 0, 210, h);
+        const pdf = new jsPDFCtor({
+          orientation: isLand ? "landscape" : "portrait",
+          unit: "mm",
+          format: pdfFormat,
+          compress: true
+        });
+
+        let pdfPageIndex = 0;
+        for (let i = 0; i < sourcePages.length; i++) {
+          span.textContent = `PDF (${i + 1}/${sourcePages.length})...`;
+
+          const clone = sourcePages[i].cloneNode(true);
+          clone.style.margin = "0";
+          clone.style.boxShadow = "none";
+          clone.style.width = `${pageW}mm`;
+          clone.style.minHeight = `${pageH}mm`;
+          clone.style.background = "#ffffff";
+          clone.style.boxSizing = "border-box";
+          // Pastikan isi sel tabel rata tengah vertikal & rapi
+          clone.querySelectorAll("table th, table td").forEach((cell) => {
+            cell.style.verticalAlign = "middle";
+          });
+          host.innerHTML = "";
+          host.appendChild(clone);
+
+          const imgs = Array.from(clone.querySelectorAll("img"));
+          await Promise.all(imgs.map((im) => im.complete ? Promise.resolve() : new Promise((r) => { im.onload = r; im.onerror = r; })));
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+          const cRect = clone.getBoundingClientRect();
+          const canvas = await window.html2canvas(clone, {
+            scale: 2,
+            useCORS: true,
+            backgroundColor: "#ffffff",
+            logging: false,
+            windowWidth: clone.scrollWidth,
+            windowHeight: clone.scrollHeight
+          });
+
+          const pxPerMm = canvas.width / pageW;
+          const totalMmH = canvas.height / pxPerMm;
+
+          if (totalMmH <= pageH + 2) {
+            if (pdfPageIndex > 0) pdf.addPage(pdfFormat, isLand ? "landscape" : "portrait");
+            pdf.addImage(canvas.toDataURL("image/png"), "PNG", 0, 0, pageW, Math.min(totalMmH, pageH), undefined, "FAST");
+            pdfPageIndex++;
+          } else {
+            const scaleRatio = canvas.width / cRect.width;
+
+            // Kumpulkan batas bawah setiap baris <tr> agar pemotongan halaman tidak membelah teks
+            const rowBreaks = [];
+            clone.querySelectorAll("tr").forEach((tr) => {
+              const r = tr.getBoundingClientRect();
+              const bottomPx = Math.round((r.bottom - cRect.top) * scaleRatio);
+              if (bottomPx > 0 && bottomPx < canvas.height) rowBreaks.push(bottomPx);
+            });
+            rowBreaks.sort((a, b) => a - b);
+
+            // Tangkap header tabel (<thead>) utama agar diulang rapi tanpa menutupi baris data
+            let theadCanvas = null;
+            let theadMmH = 0;
+            const mainThead = clone.querySelector("table thead");
+            if (mainThead) {
+              const tRect = mainThead.getBoundingClientRect();
+              const srcX = Math.max(0, Math.round((tRect.left - cRect.left) * scaleRatio));
+              const srcY = Math.max(0, Math.round((tRect.top - cRect.top) * scaleRatio));
+              const srcW = Math.min(canvas.width - srcX, Math.round(tRect.width * scaleRatio));
+              const srcH = Math.min(canvas.height - srcY, Math.round(tRect.height * scaleRatio));
+              if (srcW > 10 && srcH > 10) {
+                theadCanvas = document.createElement("canvas");
+                theadCanvas.width = canvas.width;
+                theadCanvas.height = srcH;
+                const thCtx = theadCanvas.getContext("2d");
+                thCtx.fillStyle = "#ffffff";
+                thCtx.fillRect(0, 0, theadCanvas.width, theadCanvas.height);
+                thCtx.drawImage(canvas, srcX, srcY, srcW, srcH, srcX, 0, srcW, srcH);
+                theadMmH = srcH / pxPerMm;
+              }
+            }
+
+            let yOffset = 0;
+            let isFirstSlice = true;
+            while (yOffset < canvas.height) {
+              // Beri ruang bawah simetris di setiap halaman termasuk halaman 1
+              const usableMmH = isFirstSlice
+                ? (pageH - contMarginBottomMm)
+                : (pageH - contMarginTopMm - contMarginBottomMm - theadMmH);
+              const targetEnd = yOffset + Math.max(120, Math.floor(usableMmH * pxPerMm));
+
+              let sliceEnd = Math.min(canvas.height, targetEnd);
+              if (sliceEnd < canvas.height && rowBreaks.length > 0) {
+                // Cari batas baris <tr> terdekat sebelum targetEnd agar baris tidak terpotong
+                let safeBreak = -1;
+                for (let k = rowBreaks.length - 1; k >= 0; k--) {
+                  if (rowBreaks[k] <= targetEnd && rowBreaks[k] > yOffset + 60) {
+                    safeBreak = rowBreaks[k];
+                    break;
+                  }
+                }
+                if (safeBreak > 0) sliceEnd = safeBreak;
+              }
+
+              const chunkH = sliceEnd - yOffset;
+              if (chunkH <= 2) break;
+
+              const sliceCanvas = document.createElement("canvas");
+              sliceCanvas.width = canvas.width;
+              sliceCanvas.height = chunkH;
+              const sCtx = sliceCanvas.getContext("2d");
+              sCtx.fillStyle = "#ffffff";
+              sCtx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+              sCtx.drawImage(canvas, 0, yOffset, canvas.width, chunkH, 0, 0, canvas.width, chunkH);
+
+              if (pdfPageIndex > 0) pdf.addPage(pdfFormat, isLand ? "landscape" : "portrait");
+              const chunkMmH = chunkH / pxPerMm;
+
+              if (isFirstSlice) {
+                pdf.addImage(sliceCanvas.toDataURL("image/png"), "PNG", 0, 0, pageW, chunkMmH, undefined, "FAST");
+              } else {
+                let drawY = contMarginTopMm;
+                if (theadCanvas) {
+                  pdf.addImage(theadCanvas.toDataURL("image/png"), "PNG", 0, drawY, pageW, theadMmH, undefined, "FAST");
+                  drawY += theadMmH;
+                }
+                pdf.addImage(sliceCanvas.toDataURL("image/png"), "PNG", 0, drawY, pageW, chunkMmH, undefined, "FAST");
+              }
+
+              yOffset = sliceEnd;
+              pdfPageIndex++;
+              isFirstSlice = false;
+            }
+          }
         }
-        pdf.save(`SPJ-Revitalisasi-${state.previewContext.packets.length}-Paket.pdf`);
-        showToast("PDF berhasil diunduh.", "success");
+
+        const pdfName = getExportFilename("pdf");
+        pdf.save(pdfName);
+        showToast(`PDF berhasil diunduh: ${pdfName} (${pdfPageIndex} hal ${state.previewPaperSize}).`, "success");
       } catch (err) {
+        console.error(err);
         showToast("Gagal membuat PDF otomatis. Gunakan tombol Cetak.", "error");
       } finally {
+        host.remove();
         btn.disabled = false;
-        btn.querySelector("span").textContent = "Unduh PDF";
+        span.textContent = "PDF";
       }
     }
 
+    /**
+     * Memberikan border & alignment inline eksplisit ke seluruh tabel data agar
+     * Microsoft Word dan Excel menampilkan garis border yang sama persis dengan pratinjau.
+     */
+    function applyExplicitTableBorders(rootEl) {
+      rootEl.querySelectorAll("table").forEach((tbl) => {
+        const cls = tbl.className || "";
+        const isDataTable = tbl.classList.contains("spj-table") || cls.includes("border-black") || cls.includes("border-slate-300") || tbl.querySelector("thead");
+        const isSigTable = tbl.classList.contains("sig-table") || tbl.classList.contains("meta-table");
+
+        tbl.setAttribute("width", "100%");
+        tbl.setAttribute("cellspacing", "0");
+        tbl.setAttribute("cellpadding", isDataTable ? "4" : "2");
+        tbl.style.borderCollapse = "collapse";
+        tbl.style.width = "100%";
+
+        if (isDataTable && !isSigTable) {
+          tbl.setAttribute("border", "1");
+          tbl.style.border = "1px solid #000000";
+          tbl.querySelectorAll("th").forEach((th) => {
+            th.style.border = "1px solid #000000";
+            th.style.backgroundColor = "#f1f5f9";
+            th.style.fontWeight = "bold";
+            th.style.textAlign = "center";
+            th.style.verticalAlign = "middle";
+            th.style.padding = "4pt 5pt";
+          });
+          tbl.querySelectorAll("td").forEach((td) => {
+            td.style.border = "1px solid #000000";
+            td.style.verticalAlign = "middle";
+            td.style.padding = "3pt 5pt";
+            if (td.classList.contains("text-right")) td.style.textAlign = "right";
+            else if (td.classList.contains("text-center")) td.style.textAlign = "center";
+          });
+        } else {
+          tbl.setAttribute("border", "0");
+          tbl.querySelectorAll("td").forEach((td) => {
+            if (!td.style.border && !td.style.borderTop && !td.style.borderBottom) {
+              td.style.border = "none";
+            }
+            if (td.classList.contains("text-center")) td.style.textAlign = "center";
+            else if (td.classList.contains("text-right")) td.style.textAlign = "right";
+          });
+        }
+      });
+
+      // Pastikan seluruh judul & blok center tetap di tengah di Microsoft Word / Excel
+      rootEl.querySelectorAll("h1, h2, .text-center").forEach((el) => {
+        el.style.textAlign = "center";
+      });
+      rootEl.querySelectorAll("h2").forEach((h) => {
+        h.style.textDecoration = "underline";
+        h.style.fontWeight = "bold";
+        h.style.textAlign = "center";
+        h.style.marginTop = "8pt";
+        h.style.marginBottom = "6pt";
+      });
+    }
+
     function downloadCurrentPreviewWord() {
-      const html = document.getElementById("preview-pages-container").innerHTML;
-      const doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{font-family:'Times New Roman',serif;font-size:10.5pt;}table{border-collapse:collapse;width:100%;}.spj-table th,.spj-table td{border:1px solid #000;padding:4px;}.kwitansi-box{border:2px solid #000;padding:12px;}</style></head><body>${html}</body></html>`;
-      downloadFile("\uFEFF" + doc, "SPJ-Revitalisasi-P2SP.doc", "application/msword;charset=utf-8");
-      showToast("File Word (.doc) berhasil diunduh.", "success");
+      const container = document.getElementById("preview-pages-container");
+      const sections = Array.from(container.querySelectorAll("section.spj-page"));
+      if (sections.length === 0) return;
+
+      const isLand = state.previewOrientation === "landscape";
+      const isF4 = state.previewPaperSize === "F4";
+      const wCm = isF4 ? (isLand ? "33.0cm" : "21.5cm") : (isLand ? "29.7cm" : "21.0cm");
+      const hCm = isF4 ? (isLand ? "21.5cm" : "33.0cm") : (isLand ? "21.0cm" : "29.7cm");
+      const marginCss = isLand ? "12mm 14mm 12mm 14mm" : "15mm 16mm 15mm 16mm";
+
+      const pagesHtml = sections.map((sec, idx) => {
+        const clone = sec.cloneNode(true);
+        applyExplicitTableBorders(clone);
+        clone.querySelectorAll(".sig-space").forEach((sp) => {
+          sp.innerHTML = `<p style="margin:0;line-height:14pt;">&nbsp;</p><p style="margin:0;line-height:14pt;">&nbsp;</p><p style="margin:0;line-height:14pt;">&nbsp;</p>`;
+        });
+        clone.querySelectorAll(".kwitansi-box").forEach((box) => {
+          box.style.border = "2px solid #000000";
+          box.style.padding = "10pt 12pt";
+        });
+        const br = idx < sections.length - 1
+          ? `<br clear="all" style="page-break-before:always; mso-break-type:page-break;" />`
+          : "";
+        return `<div>${clone.innerHTML}</div>${br}`;
+      }).join("\n");
+
+      const doc = `<!DOCTYPE html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+  <meta charset="utf-8">
+  <title>SPJ Revitalisasi P2SP</title>
+  <!--[if gte mso 9]><xml>
+    <w:WordDocument>
+      <w:View>Print</w:View>
+      <w:Zoom>100</w:Zoom>
+      <w:DoNotOptimizeForBrowser/>
+    </w:WordDocument>
+  </xml><![endif]-->
+  <style>
+    @page WordSection1 {
+      size: ${wCm} ${hCm};
+      mso-page-orientation: ${isLand ? "landscape" : "portrait"};
+      margin: ${marginCss};
+      mso-header-margin: 0.8cm;
+      mso-footer-margin: 0.8cm;
+    }
+    div.WordSection1 { page: WordSection1; }
+    body { font-family: 'Times New Roman', Times, serif; font-size: 9.8pt; line-height: 1.32; color: #000000; margin: 0; padding: 0; }
+    h1 { font-size: 13pt; font-weight: bold; margin: 2pt 0; text-align: center; }
+    h2 { font-size: 11.5pt; font-weight: bold; text-align: center; text-decoration: underline; margin: 8pt 0 6pt 0; text-transform: uppercase; }
+    p { margin: 2pt 0; }
+    table { border-collapse: collapse; width: 100%; font-size: 9pt; }
+    thead { display: table-header-group; }
+    .spj-table th, .spj-table td { border: 1px solid #000000; padding: 3pt 4pt; vertical-align: middle; }
+    .spj-table th { background-color: #f1f5f9; font-weight: bold; text-align: center; }
+    .kwitansi-box { border: 2px solid #000000; padding: 10pt 12pt; }
+    .kwitansi-nominal { border: 2px solid #000000; padding: 4pt 10pt; font-size: 11.5pt; font-weight: bold; background-color: #f8fafc; display: inline-block; }
+    .kop-border { border-bottom: 3px double #000000; padding-bottom: 6pt; margin-bottom: 10pt; }
+    .sig-table td { border: none; text-align: center; vertical-align: top; padding: 3pt 4pt; }
+    .text-center { text-align: center; }
+    .text-right { text-align: right; }
+    .font-bold { font-weight: bold; }
+  </style>
+</head>
+<body><div class="WordSection1">${pagesHtml}</div></body>
+</html>`;
+      const wordName = getExportFilename("doc");
+      downloadFile("\uFEFF" + doc, wordName, "application/msword;charset=utf-8");
+      showToast(`Word berhasil diunduh: ${wordName} (${sections.length} hal ${state.previewPaperSize}).`, "success");
     }
 
     function downloadCurrentPreviewExcel() {
-      const html = document.getElementById("preview-pages-container").innerHTML;
-      const doc = `<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="utf-8"><style>table{border-collapse:collapse;}th,td{border:1px solid #000;padding:3px;}</style></head><body>${html}</body></html>`;
-      downloadFile("\uFEFF" + doc, "SPJ-Revitalisasi-P2SP.xls", "application/vnd.ms-excel;charset=utf-8");
-      showToast("File Excel (.xls) berhasil diunduh.", "success");
+      const container = document.getElementById("preview-pages-container");
+      const sections = Array.from(container.querySelectorAll("section.spj-page"));
+      if (sections.length === 0) return;
+
+      const isLand = state.previewOrientation === "landscape";
+      const isF4 = state.previewPaperSize === "F4";
+      const paperIndex = isF4 ? 14 : 9; // 14 = Folio/F4, 9 = A4
+      const bodyHtml = sections.map((sec, idx) => {
+        const clone = sec.cloneNode(true);
+        applyExplicitTableBorders(clone);
+        const sep = idx < sections.length - 1
+          ? `<table style="border:none;"><tr><td style="border:none; height:18pt; mso-page-break-before:always;"></td></tr></table>`
+          : "";
+        return clone.innerHTML + sep;
+      }).join("\n");
+
+      const doc = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+  <meta charset="utf-8">
+  <!--[if gte mso 9]><xml>
+    <x:ExcelWorkbook>
+      <x:ExcelWorksheets>
+        <x:ExcelWorksheet>
+          <x:Name>SPJ P2SP</x:Name>
+          <x:WorksheetOptions>
+            <x:DisplayGridlines/>
+            <x:FitToPage/>
+            <x:Print>
+              <x:FitWidth>1</x:FitWidth>
+              <x:FitHeight>0</x:FitHeight>
+              <x:ValidPrinterInfo/>
+              <x:PaperSizeIndex>${paperIndex}</x:PaperSizeIndex>
+            </x:Print>
+            <x:PageSetup>
+              <x:Layout x:Orientation="${isLand ? "Landscape" : "Portrait"}"/>
+              <x:PageMargins x:Bottom="0.5" x:Left="0.5" x:Right="0.5" x:Top="0.5"/>
+            </x:PageSetup>
+          </x:WorksheetOptions>
+        </x:ExcelWorksheet>
+      </x:ExcelWorksheets>
+    </x:ExcelWorkbook>
+  </xml><![endif]-->
+  <style>
+    body { font-family: 'Times New Roman', Times, serif; font-size: 9.5pt; color: #000000; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { vertical-align: middle; }
+    .spj-table th, .spj-table td, table.border th, table.border td { border: 1px solid #000000; padding: 3pt 4pt; }
+    .spj-table th { background-color: #f1f5f9; font-weight: bold; text-align: center; }
+    .kwitansi-box { border: 2px solid #000000; padding: 8pt; }
+    .kwitansi-nominal { border: 2px solid #000000; font-weight: bold; background-color: #f8fafc; }
+    .sig-table td { border: none; text-align: center; }
+    .text-center { text-align: center; }
+    .text-right { text-align: right; }
+    .font-bold { font-weight: bold; }
+  </style>
+</head>
+<body>${bodyHtml}</body>
+</html>`;
+      const excelName = getExportFilename("xls");
+      downloadFile("\uFEFF" + doc, excelName, "application/vnd.ms-excel;charset=utf-8");
+      showToast(`Excel berhasil diunduh: ${excelName} (${sections.length} hal ${state.previewPaperSize}).`, "success");
     }
 
     function downloadFile(content, filename, mime) {
