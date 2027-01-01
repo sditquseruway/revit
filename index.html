@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=1280">
   <title>SPJ Rapi Revitalisasi P2SP — SD International Tahfizh Quran</title>
   <!-- Tailwind CSS CDN untuk tata letak responsif & modern -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -160,30 +160,6 @@
       -webkit-overflow-scrolling: touch;
       padding: 12px;
       background: #cbd5e1;
-    }
-
-    /* Optimasi khusus layar HP agar proporsional, jelas, dan pas */
-    @media (max-width: 640px) {
-      .spj-page {
-        width: 100% !important;
-        min-height: auto !important;
-        padding: 14px 12px !important;
-        font-size: 9.5pt !important;
-        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12) !important;
-      }
-      .spj-page table.spj-table {
-        font-size: 8.5pt !important;
-      }
-      .spj-page .sig-space {
-        height: 40px;
-      }
-      .spj-page .kwitansi-nominal {
-        font-size: 10.5pt !important;
-        padding: 4px 10px !important;
-      }
-      .rpd-sheet {
-        padding: 14px 12px !important;
-      }
     }
 
     @media print {
@@ -1586,7 +1562,12 @@
               </select>
             </div>
             <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs sm:text-sm">
-              <span class="text-slate-600">Menampilkan <strong>${filtered.length}</strong> paket SPJ</span>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-slate-600">Menampilkan <strong>${filtered.length}</strong> paket SPJ</span>
+                <button onclick="openPreviewForAllFilteredPackets()" ${filtered.length === 0 ? "disabled" : ""} class="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-teal-950 text-xs font-semibold transition">
+                  Cetak Semua Hasil Filter (${filtered.length})
+                </button>
+              </div>
               <span class="text-teal-900">Total: <strong>${formatRupiah(totalShown)}</strong></span>
             </div>
           </div>
@@ -1645,6 +1626,44 @@
       if (!pkt) return;
       state.previewContext = { packets: [pkt] };
       document.getElementById("preview-title").textContent = `Pratinjau SPJ — ${pkt.bku || "Tanpa BKU"} (${pkt.akun})`;
+      const toggles = [
+        ["kwitansi", "Kwitansi"],
+        ["pesanan", "Surat Pesanan"],
+        ["bast", "BAST"],
+        ["daftarHonor", "Daftar Honor"],
+        ["nota", "Nota / Struk"],
+        ["dokumentasi", "Dokumentasi"]
+      ];
+      document.getElementById("preview-sheet-toggles").innerHTML = toggles.map(([k, lbl]) => `
+        <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+          <input type="checkbox" ${state.previewSheets[k] ? "checked" : ""} onchange="state.previewSheets['${k}']=this.checked; renderPreviewPages();" class="w-4 h-4 accent-teal-700">
+          <span>${lbl}</span>
+        </label>
+      `).join("");
+      renderPreviewPages();
+      document.getElementById("preview-modal").classList.remove("hidden");
+    }
+
+    function getFilteredSpjPackets() {
+      const packets = buildSpjPackets(state.db.transactions);
+      const q = state.searchQuery.trim().toLowerCase();
+      return packets.filter((p) => {
+        if (state.filterAkun !== "ALL" && p.akun !== state.filterAkun) return false;
+        if (state.filterBulan !== "ALL" && p.bulan !== state.filterBulan) return false;
+        if (!q) return true;
+        return [p.bku, p.akun, p.headerTitle, p.namaToko, p.pemilikToko, p.tanggal]
+          .some((f) => String(f || "").toLowerCase().includes(q));
+      });
+    }
+
+    function openPreviewForAllFilteredPackets() {
+      const filtered = getFilteredSpjPackets();
+      if (filtered.length === 0) {
+        showToast("Tidak ada paket SPJ yang cocok dengan filter.", "error");
+        return;
+      }
+      state.previewContext = { packets: filtered };
+      document.getElementById("preview-title").textContent = `Pratinjau Massal SPJ (${filtered.length} Bukti Hasil Filter)`;
       const toggles = [
         ["kwitansi", "Kwitansi"],
         ["pesanan", "Surat Pesanan"],
@@ -1785,11 +1804,12 @@
       };
     }
 
-    function buildClosingBlockHtml(bulanLabel, saldoAkhir, tunai, saldoBank, saldoPajak) {
+    function buildClosingBlockHtml(bulanLabel, saldoAkhir, tunai, saldoBank, totalSetoranPajak) {
       const p = state.db.profile;
       const info = getLastDayText(bulanLabel === "ALL" ? "Juni" : bulanLabel, 2026);
       const tglKata = terbilang(info.tgl).replace(/\s*Rupiah$/i, "");
       const thnKata = terbilang(info.tahun).replace(/\s*Rupiah$/i, "");
+      const jumlahTunaiBank = (Number(tunai) || 0) + (Number(saldoBank) || 0);
 
       return `
         <div class="mt-6 text-xs sm:text-sm" style="font-family:'Times New Roman',Times,serif; color:#000;">
@@ -1802,7 +1822,8 @@
             <tr><td colspan="3" style="padding:4px 0 2px 0;">Terdiri dari :</td></tr>
             <tr><td style="padding:2px 0 2px 14px;">a. Tunai</td><td>:</td><td style="text-align:right;">${formatRupiah(tunai)}</td></tr>
             <tr><td style="padding:2px 0 2px 14px;">b. Saldo Bank</td><td>:</td><td style="text-align:right;">${formatRupiah(saldoBank)}</td></tr>
-            <tr><td style="padding:2px 0 2px 14px;">c. Saldo Pajak</td><td>:</td><td style="text-align:right;">${formatRupiah(saldoPajak)}</td></tr>
+            <tr style="border-top:1px solid #000; font-weight:bold;"><td style="padding:3px 0 2px 14px;">Jumlah (Tunai + Saldo Bank)</td><td>:</td><td style="text-align:right;">${formatRupiah(jumlahTunaiBank)}</td></tr>
+            <tr><td style="padding:4px 0 2px 14px; font-style:italic; color:#334155;">c. Total Setoran Pajak (Lampiran)</td><td>:</td><td style="text-align:right; font-style:italic; color:#334155;">${formatRupiah(totalSetoranPajak)}</td></tr>
           </table>
           <table style="width:100%; border-collapse:collapse; margin-top:20px; text-align:center;">
             <tr>
@@ -1865,7 +1886,7 @@
     }
 
     /**
-     * Menghitung baris BKU gabungan (pemasukan Buku Bank + pengeluaran/pajak transaksi)
+     * Menghitung baris BKU gabungan (pemasukan Buku Bank + tarik tunai + pengeluaran/pajak transaksi)
      * lengkap dengan carry-forward saldo dari bulan sebelumnya.
      */
     function buildCombinedBkuData(bulanFilter) {
@@ -1882,6 +1903,19 @@
           source: "bank"
         }));
 
+      const bankWithdrawRows = state.db.bankRows
+        .filter((b) => b.keluar > 0)
+        .map((b) => ({
+          tanggal: b.tanggal,
+          bulan: parseTanggalInfo(b.tanggal).monthName || b.bulan,
+          bukti: b.bukti || "TARIK",
+          uraian: /tarik|tunai/i.test(b.uraian) ? b.uraian : `Tarik Tunai: ${b.uraian}`,
+          masuk: Number(b.keluar) || 0,
+          keluar: 0,
+          isTax: false,
+          source: "tarik"
+        }));
+
       const txRows = state.db.transactions
         .filter((t) => t.isBkuRow || t.isTax || t.masukBku > 0 || t.pengeluaranBku > 0)
         .map((t) => ({
@@ -1895,12 +1929,14 @@
           source: "tx"
         }));
 
-      const allCombined = [...bankInRows, ...txRows].sort((a, b) => getChronologicalSortKey(a.tanggal) - getChronologicalSortKey(b.tanggal));
+      const allCombined = [...bankInRows, ...bankWithdrawRows, ...txRows].sort((a, b) => getChronologicalSortKey(a.tanggal) - getChronologicalSortKey(b.tanggal));
 
       if (bulanFilter === "ALL") {
         let saldo = 0;
         const rows = allCombined.map((r, i) => {
-          saldo += r.masuk - r.keluar;
+          if (r.source !== "tarik") {
+            saldo += r.masuk - r.keluar;
+          }
           return { ...r, no: i + 1, saldo };
         });
         return { prevSaldo: 0, rows, endingSaldo: saldo };
@@ -1912,7 +1948,9 @@
       allCombined.forEach((r) => {
         const mIdx = BULAN_LIST.indexOf(r.bulan);
         if (mIdx >= 0 && mIdx < targetIdx) {
-          prevSaldo += r.masuk - r.keluar;
+          if (r.source !== "tarik") {
+            prevSaldo += r.masuk - r.keluar;
+          }
         } else if (r.bulan === bulanFilter) {
           monthRows.push(r);
         }
@@ -1920,7 +1958,9 @@
 
       let saldo = prevSaldo;
       const rows = monthRows.map((r, i) => {
-        saldo += r.masuk - r.keluar;
+        if (r.source !== "tarik") {
+          saldo += r.masuk - r.keluar;
+        }
         return { ...r, no: i + 1, saldo };
       });
       return { prevSaldo, rows, endingSaldo: saldo };
@@ -1998,7 +2038,7 @@
       });
       const saldoBank = bankRows.reduce((s, b) => s + b.masuk - b.keluar, 0);
       const taxRows = bkuData.rows.filter((r) => r.isTax);
-      const saldoPajak = taxRows.reduce((s, t) => s + t.masuk - t.keluar, 0);
+      const totalSetoranPajak = taxRows.reduce((s, t) => s + (Number(t.keluar) || 0), 0);
       const bktData = buildCombinedBktData(state.laporanBulan);
 
       return `
@@ -2057,7 +2097,7 @@
               `).join("")}
             </tbody>
           </table>
-          ${buildClosingBlockHtml(state.laporanBulan, bkuData.endingSaldo, bktData.endingSaldo, saldoBank, saldoPajak)}
+          ${buildClosingBlockHtml(state.laporanBulan, bkuData.endingSaldo, bktData.endingSaldo, saldoBank, totalSetoranPajak)}
         </div>
       `;
     }
@@ -2135,6 +2175,14 @@
         return BULAN_LIST.indexOf(b.bulan) <= BULAN_LIST.indexOf(state.laporanBulan);
       });
       const saldoBank = bankRows.reduce((s, b) => s + b.masuk - b.keluar, 0);
+      const totalSetoranPajak = state.db.transactions
+        .filter((t) => {
+          if (!t.isTax || !(t.pengeluaranBku > 0)) return false;
+          if (state.laporanBulan === "ALL") return true;
+          const b = t.bulan || parseTanggalInfo(t.tanggal).monthName;
+          return b === state.laporanBulan;
+        })
+        .reduce((s, t) => s + (Number(t.pengeluaranBku) || 0), 0);
       return `
         <div style="font-family:'Times New Roman',Times,serif; color:#000;">
           <div class="text-center mb-3 leading-snug">
@@ -2191,7 +2239,7 @@
               `).join("")}
             </tbody>
           </table>
-          ${buildClosingBlockHtml(state.laporanBulan, bktData.endingSaldo, bktData.endingSaldo, saldoBank, 0)}
+          ${buildClosingBlockHtml(state.laporanBulan, bktData.endingSaldo, bktData.endingSaldo, saldoBank, totalSetoranPajak)}
         </div>
       `;
     }
